@@ -76,6 +76,7 @@ func (f *EventFetcher) makeGet(ctx context.Context, url string) (*http.Response,
 	}
 
 	if response.StatusCode != 200 {
+		response.Body.Close()
 		return nil, &FetchError{
 			URL:        url,
 			StatusCode: response.StatusCode,
@@ -87,6 +88,7 @@ func (f *EventFetcher) makeGet(ctx context.Context, url string) (*http.Response,
 	mediaType, _, err := mime.ParseMediaType(contentType)
 
 	if err != nil {
+		response.Body.Close()
 		return nil, &FetchError{
 			URL:        url,
 			StatusCode: response.StatusCode,
@@ -95,6 +97,7 @@ func (f *EventFetcher) makeGet(ctx context.Context, url string) (*http.Response,
 	}
 
 	if mediaType != "text/html" {
+		response.Body.Close()
 		// unsupported/unexpected body
 		return nil, UnexpectedContentType("text/html", mediaType)
 	}
@@ -185,8 +188,8 @@ func extractText(n *html.Node) string {
 	return text.String()
 }
 
-func (f *EventFetcher) fetchDays(ctx context.Context, event *Event) ([]Day, error) {
-	eventResponse, err := f.makeGet(ctx, event.URL)
+func (f *EventFetcher) fetchDays(ctx context.Context, url string) ([]Day, error) {
+	eventResponse, err := f.makeGet(ctx, url)
 	if err != nil {
 		return nil, err
 	}
@@ -194,6 +197,10 @@ func (f *EventFetcher) fetchDays(ctx context.Context, event *Event) ([]Day, erro
 	defer eventResponse.Body.Close()
 
 	return f.parseDays(eventResponse.Body)
+}
+
+func (f *EventFetcher) FetchYearDays(ctx context.Context, year string) ([]Day, error) {
+	return f.fetchDays(ctx, BaseURL+"/"+year)
 }
 
 func (f *EventFetcher) parseDays(htmlBody io.Reader) ([]Day, error) {
@@ -213,7 +220,8 @@ func (f *EventFetcher) parseDays(htmlBody io.Reader) ([]Day, error) {
 
 	apply := func(n *html.Node) error {
 		link := extractAttr(n.Attr, "href")
-		name := extractAttr(n.Attr, "aria-label")
+		// Signed-in calendars append the star count to the day label.
+		name, _, _ := strings.Cut(extractAttr(n.Attr, "aria-label"), ",")
 
 		days = append(days, Day{
 			URL:     BaseURL + link,
@@ -337,7 +345,7 @@ func (f *EventFetcher) Parse(ctx context.Context, htmlBody io.Reader, eager bool
 		}
 
 		if eager {
-			days, err := f.fetchDays(ctx, event)
+			days, err := f.fetchDays(ctx, event.URL)
 
 			if err != nil {
 				return nil, err

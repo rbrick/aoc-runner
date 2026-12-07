@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/rbrick/aoc-runner/internal/database"
 	"github.com/rbrick/aoc-runner/internal/model"
 	"github.com/rbrick/aoc-runner/internal/puzzle"
 	"github.com/rbrick/aoc-runner/internal/session"
@@ -42,6 +44,20 @@ func (h *Handler) listEvents(reqCtx *echo.Context) error {
 func (h *Handler) listEventDays(reqCtx *echo.Context) error {
 	ctx := reqCtx.Request().Context()
 	yearParam := reqCtx.Param("year")
+
+	// Advent of Code releases puzzles at midnight Eastern in December.
+	currentYear := time.Now().In(time.FixedZone("EST", -5*60*60)).Format("2006")
+	if yearParam == currentYear {
+		reqCtx.Response().Header().Set("Cache-Control", "no-store")
+		refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		days, fetchErr := h.fetcher.FetchYearDays(refreshCtx, yearParam)
+		cancel()
+		if fetchErr == nil {
+			if err := database.StoreEventDays(ctx, h.db, yearParam, days); err != nil {
+				return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+			}
+		}
+	}
 
 	event, err := gorm.G[model.Event](h.db).Where("year = ?", yearParam).Preload("Puzzles", nil).First(ctx)
 

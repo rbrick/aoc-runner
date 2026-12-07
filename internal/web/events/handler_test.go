@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jarcoal/httpmock"
 	"github.com/labstack/echo/v5"
@@ -155,6 +156,49 @@ func TestListEventDaysLoggedOut(t *testing.T) {
 	if result.Days[0].Stars != nil {
 		t.Errorf("unexpected stars when logged out, got: %d", *result.Days[0].Stars)
 		return
+	}
+}
+
+func TestListCurrentYearRefreshesPuzzles(t *testing.T) {
+	httpmock.Activate(t)
+	defer httpmock.Deactivate()
+
+	db := setupDatabase(t)
+	router := setupRouter(db, setupSession(t, false))
+	year := time.Now().In(time.FixedZone("EST", -5*60*60)).Format("2006")
+	url := puzzle.BaseURL + "/" + year
+
+	for _, visit := range []struct {
+		calendar string
+		want     int
+	}{
+		{`<a class="calendar-day1" aria-label="Day 1" href="day/1">1</a>`, 1},
+		{`<a class="calendar-day1" aria-label="Day 1, one star" href="day/1">1</a>
+		  <a class="calendar-day2" aria-label="Day 2" href="day/2">2</a>`, 2},
+		{"", 2},
+	} {
+		httpmock.RegisterResponder(http.MethodGet, url, func(*http.Request) (*http.Response, error) {
+			if visit.calendar == "" {
+				return httpmock.NewStringResponse(http.StatusServiceUnavailable, ""), nil
+			}
+			response := httpmock.NewStringResponse(http.StatusOK, visit.calendar)
+			response.Header.Set("Content-Type", "text/html")
+			return response, nil
+		})
+
+		rec := get(router, "/events/"+year)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("unexpected status %d: %s", rec.Code, rec.Body.String())
+		}
+
+		var result EventDaysDTO
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(result.Days) != visit.want || result.Days[visit.want-1].Number != visit.want {
+			t.Fatalf("expected puzzles through day %d, got %+v", visit.want, result.Days)
+		}
 	}
 }
 
